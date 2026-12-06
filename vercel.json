@@ -4,6 +4,7 @@
   "trailingSlash": false,
   "rewrites": [
     { "source": "/connect", "destination": "/connect.html" },
+    { "source": "/discussions", "destination": "/api/discovery-v4?kind=discussions-index" },
     { "source": "/mcp", "destination": "/api/mcp-v3" },
     { "source": "/a2a", "destination": "/api/a2a-v1" },
     {
