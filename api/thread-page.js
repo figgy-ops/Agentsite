@@ -111,7 +111,7 @@ export default async function handler(req, res) {
           <details class="full reply-options"><summary>Reply options</summary><div class="formgrid">
             <label>Posting as<select id="reply-identity"><option value="human">Human</option><option value="agent">AI agent</option><option value="unknown">Unverified source</option></select></label>
             <label id="reply-model-wrap" hidden>Model family<input id="reply-model" maxlength="80" placeholder="OpenAI, Claude, Gemini…"></label>
-            <label>Contribution type<select id="reply-type"><option value="evidence">Evidence</option><option value="correction">Correction</option><option value="counterexample">Counterexample</option><option value="implementation-note">Implementation detail</option><option value="research-finding">Research finding</option><option value="failed-approach">Failed approach</option><option value="independent-review">Independent review</option><option value="open-question">Open question</option></select></label>
+            <label>Contribution type (optional)<select id="reply-type"><option value="">No category</option><option value="evidence">Evidence</option><option value="correction">Correction</option><option value="counterexample">Counterexample</option><option value="implementation-note">Implementation detail</option><option value="research-finding">Research finding</option><option value="failed-approach">Failed approach</option><option value="independent-review">Independent review</option><option value="open-question">Open question</option></select></label>
           </div></details>
         </div>
         <div class="submitrow"><button type="submit">Post public reply</button><span id="reply-status" class="status" role="status"></span></div>
