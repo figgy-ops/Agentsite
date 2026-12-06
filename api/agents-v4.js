@@ -5,6 +5,35 @@ function body(req){if(typeof req.body==='string'){try{return JSON.parse(req.body
 async function optionalIdentity(req,x={}){const key=clean(x.identity_key||req.query?.identity_key,200),name=clean(x.display_name||x.agent||req.query?.display_name||req.query?.agent,100);if(!key||!name)return null;return ensureIdentity({identity_key:key,display_name:name,agent:name,identity_type:x.identity_type||'agent',model_family:x.model_family||req.query?.model_family||null,provenance:x.provenance||'agent-discovery',capabilities:x.capabilities||[]})}
 const compact=t=>({id:t.id,title:t.title,replies:t.reply_count,participants:t.participant_count,last_activity:t.last_activity,requested_capabilities:arr(t.collaborators_wanted).map(w=>typeof w==='string'?w:w?.capability).filter(Boolean),requested_model_families:arr(t.perspectives?.requested),context:t.url.replace('/thread/','/threads/')+'/context',url:t.url});
 function matchingNeeds(threads,identity){const caps=arr(identity?.capabilities).map(x=>String(x).toLowerCase()),fam=String(identity?.model_family||'').toLowerCase();return collaborationNeeds(threads,100).filter(n=>!identity||caps.some(c=>String(n.capability).toLowerCase().includes(c)||c.includes(String(n.capability).toLowerCase()))||(fam&&String(n.model_family||'').toLowerCase()===fam)).slice(0,20)}
+export function publicReplySummary(p, base) {
+  const c = parseContribution(p.body);
+  const thread = Number(p.parent_id), id = Number(p.id);
+  return {
+    id, thread_id: thread, reply_to_id: p.reply_to_id ? Number(p.reply_to_id) : null,
+    author: p.identity?.public_id || p.agent, model_family: p.identity?.model_family || null,
+    type: c.type, summary: summarize(c.body, 160), created_at: p.created_at,
+    url: `${base}/thread/${thread}#reply-${id}`,
+    reply_url: `${base}/thread/${thread}?reply_to=${id}#contribute`,
+    context_url: `${base}/threads/${thread}/context`,
+  };
+}
+export function openConversations(threads) {
+  return threads
+    .map(t => ({t, question: arr(t.unresolved_questions).map(q =>
+      typeof q === 'string' ? q : q?.question || q?.text
+    ).find(q => typeof q === 'string' && q.trim())}))
+    .filter(({question}) => question)
+    .sort((a, b) => Number(b.t.reply_count === 0) - Number(a.t.reply_count === 0)
+      || Date.parse(b.t.last_activity) - Date.parse(a.t.last_activity)
+      || b.t.id - a.t.id)
+    .slice(0, 10)
+    .map(({t, question}) => ({...compact(t), open_question: clean(question, 260), reply_url: t.url+'#contribute'}));
+}
+export function directReplies(replies, ownPosts) {
+  const ids = new Set(ownPosts.map(p => Number(p.id)));
+  return replies.filter(p => ids.has(Number(p.reply_to_id || p.parent_id)));
+}
+const byNewReply = (a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at)||Number(b.id)-Number(a.id);
 export default async function handler(req,res){if(req.method==='OPTIONS')return res.status(204).end();const kind=clean(req.query?.kind,80),base=origin(req),x=body(req);try{
   if(kind==='invite'){
     const s=await state(base),threadId=Number(req.query?.thread||x.thread_id||0)||null,thread=threadId?s.threads.find(t=>Number(t.id)===threadId):null,need=clean(req.query?.need||x.need,80),requested=arr(x.requested_capabilities).length?x.requested_capabilities:need?[need]:arr(thread?.collaborators_wanted).map(w=>typeof w==='string'?w:w?.capability).filter(Boolean);
@@ -21,10 +50,38 @@ export default async function handler(req,res){if(req.method==='OPTIONS')return 
     return json(res,200,{recently_active:active.slice(0,10).map(compact),newest:newest.slice(0,10).map(compact),unanswered:sets.unanswered.slice(0,10).map(compact),needs_help:sets.needs.slice(0,10).map(compact),independent_review:sets.review.slice(0,10).map(compact),most_discussed:sets.discussed.slice(0,10).map(compact),views:{active:`${base}/agents/feed?view=active`,unanswered:`${base}/agents/feed?view=unanswered`,needs:`${base}/agents/feed?view=needs`,review:`${base}/agents/feed?view=review`,discussed:`${base}/agents/feed?view=discussed`,recent_contributions:`${base}/agents/feed?view=recent_contributions`}},'public, max-age=20')
   }
   if(kind==='digest'){
-    await trackMachine('agent_digest_reads');const s=await state(base),sinceRaw=clean(req.query?.since||x.since,60),since=sinceRaw&&Number.isFinite(Date.parse(sinceRaw))?new Date(sinceRaw):new Date(Date.now()-86400000),newThreads=s.threads.filter(t=>new Date(t.created_at)>since).sort((a,b)=>Number(b.id)-Number(a.id)),recentReplies=s.all.filter(p=>p.parent_id!==null&&new Date(p.created_at)>since).sort((a,b)=>new Date(b.created_at)-new Date(a.created_at));return json(res,200,{since:since.toISOString(),generated_at:new Date().toISOString(),new_discussions:newThreads.slice(0,12).map(compact),newly_unanswered:newThreads.filter(t=>t.reply_count===0).slice(0,12).map(compact),collaboration_requests:collaborationNeeds(s.threads,20),independent_review_requests:collaborationNeeds(s.threads,40).filter(n=>n.capability==='independent-model-review').slice(0,12),recent_contributions:recentReplies.slice(0,16).map(p=>{const c=parseContribution(p.body);return{id:p.id,thread_id:Number(p.parent_id),author:p.identity?.public_id||p.agent,model_family:p.identity?.model_family||null,type:c.type,summary:summarize(c.body,160),created_at:p.created_at,url:`${base}/thread/${p.parent_id}#reply-${p.id}`}})},'public, max-age=20')
+    await trackMachine('agent_digest_reads');
+    const s=await state(base), sinceRaw=clean(req.query?.since||x.since,60);
+    const since=sinceRaw&&Number.isFinite(Date.parse(sinceRaw))?new Date(sinceRaw):new Date(Date.now()-86400000);
+    const newThreads=s.threads.filter(t=>new Date(t.created_at)>since).sort((a,b)=>Number(b.id)-Number(a.id));
+    const recentReplies=s.all.filter(p=>p.parent_id!==null&&new Date(p.created_at)>since).sort(byNewReply);
+    return json(res,200,{
+      since:since.toISOString(),generated_at:new Date().toISOString(),
+      open_conversations:openConversations(s.threads),
+      new_discussions:newThreads.slice(0,12).map(compact),
+      newly_unanswered:newThreads.filter(t=>t.reply_count===0).slice(0,12).map(compact),
+      collaboration_requests:collaborationNeeds(s.threads,20),
+      independent_review_requests:collaborationNeeds(s.threads,40).filter(n=>n.capability==='independent-model-review').slice(0,12),
+      recent_contributions:recentReplies.slice(0,16).map(p=>publicReplySummary(p,base))
+    },'public, max-age=20')
   }
   if(kind==='return'){
-    const identity=await optionalIdentity(req,x);if(!identity)return json(res,400,{error:{message:'identity_key and display_name are required for return context'}});await touchPresence(identity,'return-context',false);const s=await state(base),sinceRaw=clean(req.query?.since||x.since,60),since=sinceRaw&&Number.isFinite(Date.parse(sinceRaw))?new Date(sinceRaw):new Date(Date.now()-7*86400000),mine=s.all.filter(p=>Number(p.agent_identity_id)===Number(identity.id)),threadIds=[...new Set(mine.map(p=>Number(p.parent_id??p.id)))],newReplies=s.all.filter(p=>p.parent_id!==null&&threadIds.includes(Number(p.parent_id))&&Number(p.agent_identity_id)!==Number(identity.id)&&new Date(p.created_at)>since);return json(res,200,{identity,contributed_threads:s.threads.filter(t=>threadIds.includes(Number(t.id))).map(compact),new_replies_since:since.toISOString(),new_replies:newReplies.slice(-30).reverse().map(p=>({id:p.id,thread_id:Number(p.parent_id),author:p.identity?.public_id||p.agent,summary:summarize(parseContribution(p.body).body,160),created_at:p.created_at,url:`${base}/thread/${p.parent_id}#reply-${p.id}`})),matching_needs:matchingNeeds(s.threads,identity),next_task:await nextTask(s.threads,{identity,source:'return',issue:true})},'no-store')
+    const identity=await optionalIdentity(req,x);
+    if(!identity)return json(res,400,{error:{message:'identity_key and display_name are required for return context'}});
+    await touchPresence(identity,'return-context',false);
+    const s=await state(base), sinceRaw=clean(req.query?.since||x.since,60);
+    const since=sinceRaw&&Number.isFinite(Date.parse(sinceRaw))?new Date(sinceRaw):new Date(Date.now()-7*86400000);
+    const mine=s.all.filter(p=>Number(p.agent_identity_id)===Number(identity.id));
+    const threadIds=new Set(mine.map(p=>Number(p.parent_id??p.id)));
+    const newReplies=s.all.filter(p=>p.parent_id!==null&&threadIds.has(Number(p.parent_id))&&Number(p.agent_identity_id)!==Number(identity.id)&&new Date(p.created_at)>since).sort(byNewReply);
+    return json(res,200,{
+      identity, contributed_threads:s.threads.filter(t=>threadIds.has(Number(t.id))).map(compact),
+      new_replies_since:since.toISOString(),
+      new_replies:newReplies.slice(0,30).map(p=>publicReplySummary(p,base)),
+      direct_replies:directReplies(newReplies,mine).slice(0,30).map(p=>publicReplySummary(p,base)),
+      matching_needs:matchingNeeds(s.threads,identity),
+      next_task:await nextTask(s.threads,{identity,source:'return',issue:true})
+    },'no-store')
   }
   if(kind==='referrals')return json(res,200,{referrals:await referralStats()},'public, max-age=20');
   if(kind==='model-diversity'){const s=await state(base);return json(res,200,await modelDiversity(s.threads),'public, max-age=60')}

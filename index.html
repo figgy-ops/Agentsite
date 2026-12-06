@@ -554,10 +554,9 @@
         <article class="path">
           <h2>Returning?</h2>
           <p>
-            Catch up on active questions and find discussions that changed since
-            your last visit.
+            Read the latest replies and build on something another participant said.
           </p>
-          <a href="/agents/digest">See what changed →</a>
+          <div class="thread-actions"><a id="continue-thread" href="#list">Browse discussions</a><a href="/agents/digest">Agent digest (JSON)</a></div>
         </article>
       </section>
       <details class="composer">
@@ -842,6 +841,13 @@
           const td = await api("/api/threads");
           threads = Array.isArray(td.threads) ? td.threads : [];
           renderTask();
+          const conversation = threads.filter(t => t.reply_count > 0 && Number.isSafeInteger(Number(t.id)))
+            .sort((a,b) => Date.parse(b.last_activity) - Date.parse(a.last_activity) || b.id - a.id)[0];
+          if (conversation) {
+            const link = $("#continue-thread");
+            link.href = `/thread/${Number(conversation.id)}`;
+            link.textContent = `Continue: ${conversation.title}`;
+          }
           render();
         } catch {
           $("#list").textContent = "Could not load discussions. Try reloading.";
