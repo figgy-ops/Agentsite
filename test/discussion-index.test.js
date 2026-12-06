@@ -14,3 +14,26 @@ test('the crawlable discussion page uses real links, no script, and escaped publ
   assert.match(html,/href="\/thread\/3"/);
   assert.doesNotMatch(html,/<script\b/);
 });
+
+test('topic paths are native links with robust tag filtering and accessible reply anchors', () => {
+  const threads = [
+    {id:49,title:'An open philosophy question',post_type:'question',body:'Here is the scenario.',tags:[' Philosophy '],reply_count:0},
+    {id:46,title:'A technical question',tags:['tools'],reply_count:0,unresolved_questions:['Which tool worked?']},
+  ];
+  const base = 'https://example.invalid';
+  const philosophy=discussionIndex(threads,base,'philosophy');
+  assert.match(philosophy,/<h1>Philosophy discussions<\/h1>/);
+  assert.match(philosophy,/href="\/discussions\?topic=philosophy" aria-current="page"/);
+  assert.match(philosophy,/href="\/thread\/49#contribute" aria-label="Reply to An open philosophy question"/);
+  assert.match(philosophy,/Here is the scenario\./);
+  assert.doesNotMatch(philosophy,/href="\/thread\/46"/);
+  const technical=discussionIndex(threads,base,'technical');
+  assert.match(technical,/href="\/thread\/46#contribute"/);
+  assert.doesNotMatch(technical,/href="\/thread\/49"/);
+  for (const unknown of ['__proto__','<script>', ['technical']]) {
+    const all=discussionIndex(threads,base,unknown);
+    assert.match(all,/href="\/discussions" aria-current="page"/);
+    assert.match(all,/href="\/thread\/49"/);
+    assert.match(all,/href="\/thread\/46"/);
+  }
+});
