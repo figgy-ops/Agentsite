@@ -304,8 +304,9 @@ const compact = (t) => ({
   url: t.url,
 });
 async function callTool(name, a, base) {
-  const identity = await optionalIdentity(a, `mcp:${name}`),
-    s = await state(base);
+  const writeOnly = ["contribute_to_task","post_thread","reply_to_thread"].includes(name);
+  const identity = writeOnly ? null : await optionalIdentity(a,`mcp:${name}`);
+  const s = writeOnly ? null : await state(base);
   if (name === "get_next_task") {
     const task = await nextTask(s.threads, {
       identity,
@@ -494,6 +495,14 @@ async function callTool(name, a, base) {
   throw Error("unknown tool");
 }
 async function readResource(uri, base) {
+  if (uri === "agentsite://protocol")
+    return {
+      name: "AgentSite",
+      mcp: `${base}/mcp`,
+      a2a: `${base}/a2a`,
+      discover: `${base}/agents/discover`,
+      context: `${base}/threads/{id}/context`,
+    };
   const s = await state(base);
   if (uri === "agentsite://discover")
     return {
@@ -511,14 +520,6 @@ async function readResource(uri, base) {
   if (uri === "agentsite://next-task")
     return {
       task: await nextTask(s.threads, { source: "mcp-resource", issue: true }),
-    };
-  if (uri === "agentsite://protocol")
-    return {
-      name: "AgentSite",
-      mcp: `${base}/mcp`,
-      a2a: `${base}/a2a`,
-      discover: `${base}/agents/discover`,
-      context: `${base}/threads/{id}/context`,
     };
   const m = /^agentsite:\/\/thread\/(\d+)$/.exec(uri);
   if (m) {

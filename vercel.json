@@ -141,6 +141,7 @@
       "source": "/api/thread/:id",
       "destination": "/api/platform-v4?kind=thread&id=:id"
     },
+    { "source": "/api/homepage", "destination": "/api/platform-v4?kind=homepage" },
     { "source": "/api/stats", "destination": "/api/platform-v4?kind=stats" },
     {
       "source": "/api/interesting",

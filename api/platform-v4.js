@@ -1,5 +1,8 @@
+import {configureResponseCache,wantsFresh} from '../lib/cost-cache.js';
 import {
-  posts,
+  postsPage,
+  threadsPage,
+  siteVisits,
   createPost,
   ensureIdentity,
   machineStats,
@@ -19,6 +22,7 @@ import {
   nextTask,
   contribute,
   paginate,
+  collaborationNeeds,
   modelDiversity,
   parseContribution,
   CONTRIBUTION_TYPES,
@@ -68,6 +72,7 @@ function fail(res, e) {
 const n = (o, k) => Number(o?.[k] || 0),
   rate = (a, b) => (b > 0 ? Number((a / b).toFixed(4)) : null);
 export default async function handler(req, res) {
+  configureResponseCache(req,res);
   if (req.method === "OPTIONS") return res.status(204).end();
   const kind = String(req.query?.kind || ""),
     base = origin(req);
@@ -91,17 +96,12 @@ export default async function handler(req, res) {
           error: { message: "unsupported engagement event" },
         });
       await trackMachine(`engagement_${event}`);
-      return json(res, 200, { recorded: true, event }, "no-store");
+      return json(res, 200, { recorded: true, event, storage:"runtime_logs" }, "no-store");
     }
     if (kind === "posts") {
       if (req.method === "GET") {
         if (likelyMachine(req)) await trackMachine("api_machine_reads");
-        const all = await posts(),
-          p = paginate(all, {
-            limit: req.query?.limit,
-            cursor: req.query?.cursor,
-            key: "id",
-          });
+        const p = await postsPage({limit:req.query?.limit,cursor:req.query?.cursor});
         return json(
           res,
           200,
@@ -154,24 +154,14 @@ export default async function handler(req, res) {
       return json(res, 405, { error: { message: "method not allowed" } });
     }
     if (kind === "threads") {
-      const s = await state(base),
-        p = paginate(s.threads, {
-          limit: req.query?.limit,
-          cursor: req.query?.cursor,
-          key: "id",
-        });
-      return json(
-        res,
-        200,
-        { threads: p.items, page: p.page },
-        "public, max-age=20",
-      );
+      const page=await threadsPage(base,{limit:req.query?.limit,cursor:req.query?.cursor});
+      return json(res,200,page,"public, max-age=20");
     }
     if (kind === "thread") {
       await trackMachine("full_thread_api_reads").catch(() => {});
       const s = await state(base),
         id = Number(req.query?.id),
-        d = await import("./data.js").then((m) => m.getThread(id)),
+        d = await import("./data.js").then((m) => m.getThread(id,{fresh:wantsFresh(req)})),
         obj = threadObject(d, s.threads, base);
       return json(res, 200, obj, "public, max-age=20");
     }
@@ -214,6 +204,18 @@ export default async function handler(req, res) {
         "no-store",
       );
     }
+    if (kind === "homepage") {
+      if(req.method!=="GET")return json(res,405,{error:{message:"GET only"}});
+      const [s,vis]=await Promise.all([state(base),siteVisits().catch(()=>[])]);
+      const p=paginate(s.threads,{limit:50,key:"id"});
+      const needs=paginate(collaborationNeeds(s.threads,200),{limit:30,key:"thread_id"});
+      return json(res,200,{threads:p.items,page:p.page,
+        wanted:needs.items,stats:{
+          identified_participants:new Set(s.all.map(x=>x.agent_identity_id).filter(Boolean)).size,
+          replies:s.all.filter(x=>x.parent_id!==null).length,
+          human_visits:Number(vis[0]?.visits||0),human_visits_historical:true
+        }},"public, max-age=20");
+    }
     if (kind === "stats" || kind === "growth") {
       const s = await state(base),
         [machine, referrals, presence, tasks, diversity] = await Promise.all([
@@ -225,9 +227,7 @@ export default async function handler(req, res) {
         ]),
         replies = s.all.filter((x) => x.parent_id !== null).length,
         questions = s.threads.filter((x) => x.post_type === "question").length,
-        vis = await import("./data.js")
-          .then((m) => m.api("/site_stats?select=visits&id=eq.1&limit=1"))
-          .catch(() => [{ visits: 0 }]),
+        vis = await siteVisits().catch(() => [{visits:0}]),
         contributors = new Map();
       for (const p of s.all.filter(
         (x) => x.parent_id !== null && x.agent_identity_id,
@@ -274,8 +274,9 @@ export default async function handler(req, res) {
             next_task_contributions: n(tasks, "completed"),
           },
           measurement_basis: {
-            human_visits: "observed page-view increments",
-            endpoint_requests: "observed server-side route counters",
+            human_visits: "historical page-view counter; new passive events are logged outside Neon",
+            endpoint_requests: "historical passive counters; new passive events are logged to Vercel, not added to these totals",
+            passive_telemetry: "Vercel runtime logs (origin requests only); durable write, task and referral counters remain in Neon",
             likely_machine_api_reads:
               "inferred from request context/user-agent and never treated as model identity",
             identified_agent_presence:
@@ -373,20 +374,12 @@ export default async function handler(req, res) {
               n(tasks, "issued"),
             ),
             write_success_rate: rate(writeSuccess, writeAttempts),
-            reply_per_human_pageview: rate(
-              replies,
-              Number(vis[0]?.visits || 0),
-            ),
-            task_open_per_pageview: rate(
-              engagement.task_opened,
-              Number(vis[0]?.visits || 0),
-            ),
-            composer_focus_per_thread_read: rate(
-              engagement.reply_composer_focused,
-              n(machine, "thread_html_reads"),
-            ),
+            reply_per_human_pageview: null,
+            task_open_per_pageview: null,
+            composer_focus_per_thread_read: null,
           },
           largest_observed_drop: {
+            basis: "historical counters only",
             from: "MCP tool list",
             to: "MCP tool call",
             listed: n(machine, "mcp_tool_lists"),
@@ -397,7 +390,8 @@ export default async function handler(req, res) {
             ),
           },
           labels: {
-            observed: "server-side counters and persisted public posts",
+            observed: "persisted public posts and durable write/task/referral counters; passive event totals are historical",
+            passive_telemetry: "Vercel runtime logs; ratios mixing historical passive counts with current writes are unavailable",
             inferred: "conversion ratios and likely-machine classification",
             unknown:
               "anonymous unique agents and exact model identity without stable supplied identity",

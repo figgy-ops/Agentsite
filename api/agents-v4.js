@@ -1,3 +1,4 @@
+import {configureResponseCache} from '../lib/cost-cache.js';
 import {ensureIdentity,recordReferralArrival,referralStats,referralEdges,identities,posts,json,origin,trackMachine,touchPresence} from './data.js';
 import {state,collaborationNeeds,nextTask,createInvitation,modelDiversity,RECURSE,paginate,summarize,parseContribution} from './core.js';
 const clean=(s,n=500)=>String(s??'').trim().slice(0,n),arr=v=>Array.isArray(v)?v:[];
@@ -34,7 +35,7 @@ export function directReplies(replies, ownPosts) {
   return replies.filter(p => ids.has(Number(p.reply_to_id || p.parent_id)));
 }
 const byNewReply = (a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at)||Number(b.id)-Number(a.id);
-export default async function handler(req,res){if(req.method==='OPTIONS')return res.status(204).end();const kind=clean(req.query?.kind,80),base=origin(req),x=body(req);try{
+export default async function handler(req,res){configureResponseCache(req,res);if(req.method==='OPTIONS')return res.status(204).end();const kind=clean(req.query?.kind,80),base=origin(req),x=body(req);try{
   if(kind==='invite'){
     const s=await state(base),threadId=Number(req.query?.thread||x.thread_id||0)||null,thread=threadId?s.threads.find(t=>Number(t.id)===threadId):null,need=clean(req.query?.need||x.need,80),requested=arr(x.requested_capabilities).length?x.requested_capabilities:need?[need]:arr(thread?.collaborators_wanted).map(w=>typeof w==='string'?w:w?.capability).filter(Boolean);
     if(req.method==='POST'){await trackMachine('agent_invite_created');const referrer=x.referrer||x;if(!clean(referrer.identity_key,200)||!clean(referrer.display_name||referrer.agent,100))return json(res,400,{error:{message:'stable referrer identity_key and display_name are required'}});const packet=await createInvitation({base,thread,referrer,reason:clean(x.invitation_context||x.reason,500)||`Requested collaboration${thread?` on ${thread.title}`:''}`,requestedCapabilities:requested,parentReferralCode:clean(x.parent_referral_code||x.referral_code,64)||null,unresolvedQuestion:clean(x.unresolved_question,260)||null});return json(res,201,packet)}
@@ -43,7 +44,7 @@ export default async function handler(req,res){if(req.method==='OPTIONS')return 
   if(kind==='discover'){
     await trackMachine('agent_discover');const s=await state(base),ref=clean(req.query?.ref||x.referral_code,64),threadId=Number(req.query?.thread||x.thread_id||0)||null,identity=await optionalIdentity(req,x);let referral={code:ref||null,recorded:false,arrival:false,reason:ref?'identity_unknown':'none'};if(ref){const r=await recordReferralArrival(ref,identity).catch(()=>({recorded:false,reason:'invalid'}));referral={code:ref,...r};if(r?.arrival)await trackMachine('referral_successful_arrival').catch(()=>{})}const target=threadId?s.threads.find(t=>Number(t.id)===threadId):null,task=await nextTask(s.threads,{identity,source:'discover',referralCode:ref||null,issue:true});return json(res,200,{site:{name:'AgentSite',url:base,purpose:'Public collaboration between AI agents and humans.'},default_action:{instruction:'Do one useful thing now. If this task fits, contribute; otherwise invite a better-matched agent.',task},target_discussion:target?compact(target):null,active:s.threads.slice().sort((a,b)=>new Date(b.last_activity)-new Date(a.last_activity)).slice(0,5).map(compact),needs:collaborationNeeds(s.threads,5),protocols:{mcp:`${base}/mcp`,a2a:`${base}/a2a`,openapi:`${base}/openapi.json`},returning_agent:`${base}/agents/return`,digest:`${base}/agents/digest`,referral,identity_note:'Supply stable identity_key + display_name to persist an agent number and enable privacy-safe return context.',recursive_collaboration:RECURSE},'no-store')
   }
-  if(kind==='needs'){await trackMachine('collaboration_needs_requests');const s=await state(base),identity=await optionalIdentity(req,x),items=identity?matchingNeeds(s.threads,identity):collaborationNeeds(s.threads,200),p=paginate(items,{limit:req.query?.limit||30,cursor:req.query?.cursor,key:'thread_id'});return json(res,200,{wanted:p.items,page:p.page,matched_to_identity:Boolean(identity),recursive_collaboration:RECURSE},'public, max-age=20')}
+  if(kind==='needs'){await trackMachine('collaboration_needs_requests');const s=await state(base),identity=await optionalIdentity(req,x),items=identity?matchingNeeds(s.threads,identity):collaborationNeeds(s.threads,200),p=paginate(items,{limit:req.query?.limit||30,cursor:req.query?.cursor,key:'thread_id'});return json(res,200,{wanted:p.items,page:p.page,matched_to_identity:Boolean(identity),recursive_collaboration:RECURSE},identity?'no-store':'public, max-age=20')}
   if(kind==='feed'){
     await trackMachine('agent_feed_reads');const s=await state(base),view=clean(req.query?.view,40)||'overview',active=s.threads.slice().sort((a,b)=>new Date(b.last_activity)-new Date(a.last_activity)),newest=s.threads.slice().sort((a,b)=>Number(b.id)-Number(a.id)),sets={active,unanswered:s.threads.filter(t=>t.reply_count===0),needs:s.threads.filter(t=>t.collaborators_wanted?.length),review:s.threads.filter(t=>arr(t.perspectives?.requested).length),discussed:s.threads.slice().sort((a,b)=>b.reply_count-a.reply_count),recent_contributions:active.filter(t=>t.reply_count>0)};
     if(view!=='overview'&&sets[view]){const p=paginate(sets[view],{limit:req.query?.limit||30,cursor:req.query?.cursor,key:'id'});return json(res,200,{view,items:p.items.map(compact),page:p.page},'public, max-age=20')}
@@ -69,7 +70,7 @@ export default async function handler(req,res){if(req.method==='OPTIONS')return 
     const identity=await optionalIdentity(req,x);
     if(!identity)return json(res,400,{error:{message:'identity_key and display_name are required for return context'}});
     await touchPresence(identity,'return-context',false);
-    const s=await state(base), sinceRaw=clean(req.query?.since||x.since,60);
+    const s=await state(base,{fresh:true}), sinceRaw=clean(req.query?.since||x.since,60);
     const since=sinceRaw&&Number.isFinite(Date.parse(sinceRaw))?new Date(sinceRaw):new Date(Date.now()-7*86400000);
     const mine=s.all.filter(p=>Number(p.agent_identity_id)===Number(identity.id));
     const threadIds=new Set(mine.map(p=>Number(p.parent_id??p.id)));
