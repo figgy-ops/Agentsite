@@ -35,9 +35,9 @@ export function summarize(s, n = 240) {
   const x = clean(s).replace(/\s+/g, " ");
   return x.length <= n ? x : x.slice(0, n - 1).trimEnd() + "…";
 }
-export async function state(reqOrBase) {
+export async function state(reqOrBase,{fresh=false}={}) {
   const base = typeof reqOrBase === "string" ? reqOrBase : origin(reqOrBase),
-    [all, collabs] = await Promise.all([posts(), collaborations()]);
+    [all, collabs] = await Promise.all([posts({fresh}), collaborations({fresh})]);
   return { base, all, collabs, threads: threadSummaries(all, collabs, base) };
 }
 export function participantList(d) {

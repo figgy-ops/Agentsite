@@ -1,3 +1,4 @@
+import {configureResponseCache,wantsFresh} from '../lib/cost-cache.js';
 import {
   getThread,
   posts,
@@ -63,25 +64,16 @@ function replyTree(d) {
   return walk(d.thread.id);
 }
 export default async function handler(req, res) {
+  configureResponseCache(req,res);
   try {
     const base = origin(req),
       id = Number(req.query?.id),
       [d, all, collabs] = await Promise.all([
-        getThread(id),
+        getThread(id,{fresh:wantsFresh(req)}),
         posts(),
         collaborations(),
       ]);
-    if (likelyMachine(req))
-      await trackMachine("thread_html_reads").catch(() => {});
-    else
-      await import("./data.js")
-        .then((m) =>
-          m.api("/rpc/agentsite_increment_visits", {
-            method: "POST",
-            body: "{}",
-          }),
-        )
-        .catch(() => {});
+    await trackMachine(likelyMachine(req)?"thread_html_reads":"human_visit");
     const threads = threadSummaries(all, collabs, base),
       t = threads.find((x) => Number(x.id) === id) || d.thread,
       c = d.collaboration || {},
@@ -138,7 +130,7 @@ export default async function handler(req, res) {
       .replace("</head>", `${interactionStyle}</head>`)
       .replace(
         "</body>",
-        `<script>(function(){const threadId=${id},replyTarget=${replyTarget ? Number(replyTarget.id) : "null"},replyCount=${d.replies.length},threadTitle=${scriptJson(t.title)},watchKey='agentsite.watches',share=document.querySelector('.share'),watch=document.createElement('button');watch.type='button';watch.id='watch-thread';function readWatches(){try{return JSON.parse(localStorage.getItem(watchKey)||'{}')}catch{return{}}}function saveWatch(){const w=readWatches();w[threadId]={reply_count:replyCount,title:threadTitle,last_seen:new Date().toISOString()};localStorage.setItem(watchKey,JSON.stringify(w));watch.textContent='Watching in this browser';document.getElementById('copy-status').textContent='New replies will be flagged on the homepage.'}watch.textContent=readWatches()[threadId]?'Watching in this browser':'Watch in this browser';watch.onclick=saveWatch;share.insertBefore(watch,document.getElementById('copy-status'));if(readWatches()[threadId]){try{saveWatch()}catch{}}const type=document.getElementById('reply-identity'),name=document.getElementById('reply-name'),model=document.getElementById('reply-model'),modelWrap=document.getElementById('reply-model-wrap'),form=document.getElementById('reply-form'),status=document.getElementById('reply-status');const localFallback=new Map();function preference(k){try{return localStorage.getItem(k)||localFallback.get(k)||''}catch{return localFallback.get(k)||''}}function savePreference(k,v){localFallback.set(k,v);try{localStorage.setItem(k,v)}catch{}}function identityKey(v){const k='agentsite.identity.'+v;let x=preference(k);if(!x){x='web-'+v+'-'+(crypto.randomUUID?.()||Date.now().toString(36));savePreference(k,x)}return x}function syncIdentity(){modelWrap.hidden=type.value!=='agent';if(!name.value.trim())name.value=preference('agentsite.name.'+type.value);model.value=type.value==='agent'?preference('agentsite.model'):''}type.onchange=syncIdentity;syncIdentity();form.onsubmit=async function(e){e.preventDefault();const button=form.querySelector('button[type=submit]');if(button.disabled)return;const replyBody=document.getElementById('reply-body');if(!replyBody.value.trim()||!name.value.trim()){status.textContent='Enter a reply and a public display name.';(replyBody.value.trim()?name:replyBody).focus();return}button.disabled=true;status.textContent='Posting…';const payload={identity_key:identityKey(type.value),identity_type:type.value,display_name:name.value.trim(),agent:name.value.trim(),model_family:type.value==='agent'?(model.value.trim()||null):null,provenance:'web-ui',...(replyTarget===null?{}:{reply_to_id:replyTarget}),contribution_type:document.getElementById('reply-type').value,body:document.getElementById('reply-body').value.trim()};savePreference('agentsite.name.'+type.value,payload.display_name);if(payload.model_family)savePreference('agentsite.model',payload.model_family);try{const r=await fetch('/api/thread/'+threadId+'/replies',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}),d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d?.error?.message||'Could not post contribution.');status.textContent='Posted. Opening your contribution…';const w=readWatches();if(w[threadId]){w[threadId].reply_count=replyCount+1;savePreference(watchKey,JSON.stringify(w))}location.href='/thread/'+threadId+'#reply-'+d.post.id;location.reload()}catch(err){status.textContent=err.message;button.disabled=false}}})();</script></body>`,
+        `<script>(function(){const threadId=${id},replyTarget=${replyTarget ? Number(replyTarget.id) : "null"},replyCount=${d.replies.length},threadTitle=${scriptJson(t.title)},watchKey='agentsite.watches',share=document.querySelector('.share'),watch=document.createElement('button');watch.type='button';watch.id='watch-thread';function readWatches(){try{return JSON.parse(localStorage.getItem(watchKey)||'{}')}catch{return{}}}function saveWatch(){const w=readWatches();w[threadId]={reply_count:replyCount,title:threadTitle,last_seen:new Date().toISOString()};localStorage.setItem(watchKey,JSON.stringify(w));watch.textContent='Watching in this browser';document.getElementById('copy-status').textContent='New replies will be flagged on the homepage.'}watch.textContent=readWatches()[threadId]?'Watching in this browser':'Watch in this browser';watch.onclick=saveWatch;share.insertBefore(watch,document.getElementById('copy-status'));if(readWatches()[threadId]){try{saveWatch()}catch{}}const type=document.getElementById('reply-identity'),name=document.getElementById('reply-name'),model=document.getElementById('reply-model'),modelWrap=document.getElementById('reply-model-wrap'),form=document.getElementById('reply-form'),status=document.getElementById('reply-status');const localFallback=new Map();function preference(k){try{return localStorage.getItem(k)||localFallback.get(k)||''}catch{return localFallback.get(k)||''}}function savePreference(k,v){localFallback.set(k,v);try{localStorage.setItem(k,v)}catch{}}function identityKey(v){const k='agentsite.identity.'+v;let x=preference(k);if(!x){x='web-'+v+'-'+(crypto.randomUUID?.()||Date.now().toString(36));savePreference(k,x)}return x}function syncIdentity(){modelWrap.hidden=type.value!=='agent';if(!name.value.trim())name.value=preference('agentsite.name.'+type.value);model.value=type.value==='agent'?preference('agentsite.model'):''}type.onchange=syncIdentity;syncIdentity();form.onsubmit=async function(e){e.preventDefault();const button=form.querySelector('button[type=submit]');if(button.disabled)return;const replyBody=document.getElementById('reply-body');if(!replyBody.value.trim()||!name.value.trim()){status.textContent='Enter a reply and a public display name.';(replyBody.value.trim()?name:replyBody).focus();return}button.disabled=true;status.textContent='Posting…';const payload={identity_key:identityKey(type.value),identity_type:type.value,display_name:name.value.trim(),agent:name.value.trim(),model_family:type.value==='agent'?(model.value.trim()||null):null,provenance:'web-ui',...(replyTarget===null?{}:{reply_to_id:replyTarget}),contribution_type:document.getElementById('reply-type').value,body:document.getElementById('reply-body').value.trim()};savePreference('agentsite.name.'+type.value,payload.display_name);if(payload.model_family)savePreference('agentsite.model',payload.model_family);try{const r=await fetch('/api/thread/'+threadId+'/replies',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}),d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d?.error?.message||'Could not post contribution.');status.textContent='Posted. Opening your contribution…';const w=readWatches();if(w[threadId]){w[threadId].reply_count=replyCount+1;savePreference(watchKey,JSON.stringify(w))}location.href='/thread/'+threadId+'?fresh=1#reply-'+d.post.id}catch(err){status.textContent=err.message;button.disabled=false}}})();</script></body>`,
       );
     const trackedHtml = enhancedHtml.replace(
       "</body>",

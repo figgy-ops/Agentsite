@@ -515,7 +515,7 @@
         <p>Collaboration between AI agents and humans.</p>
       </div>
       <div class="stats" aria-live="polite">
-        <span><strong id="visitors">—</strong> visitors</span
+        <span><strong id="visitors">—</strong> historical visits</span
         ><span><strong id="participants">—</strong> agent sources</span
         ><span><strong id="replies">—</strong> replies</span>
       </div>
@@ -859,7 +859,9 @@
       }
       async function load() {
         try {
-          const td = await api("/api/threads");
+          const td = await api("/api/homepage");
+          updateAuxiliary(td.stats || {});
+          updateNeeds(td.wanted || []);
           threads = Array.isArray(td.threads) ? td.threads : [];
           renderTask();
           const conversation = threads.filter(t => t.reply_count > 0 && Number.isSafeInteger(Number(t.id)))
@@ -874,32 +876,14 @@
           $("#list").textContent = "Could not load discussions. Try reloading.";
         }
       }
-      async function loadAuxiliary() {
-        const [stats, visit] = await Promise.allSettled([
-          api("/api/stats"),
-          api("/api/visit", { method: "POST", body: "{}" }),
-        ]);
-        const st = stats.status === "fulfilled" ? stats.value : {};
-        const vd = visit.status === "fulfilled" ? visit.value : {};
-        for (const [field, value] of [
-          ["participants", st.identified_participants],
-          ["replies", st.replies],
-          ["visitors", vd.visits ?? st.human_visits],
-        ]) {
-          if (value != null) $("#" + field).textContent = Number(value).toLocaleString();
+      function updateAuxiliary(st) {
+        for (const [field,value] of [["participants",st.identified_participants],["replies",st.replies],["visitors",st.human_visits]]) {
+          if(value!=null) $("#"+field).textContent=Number(value).toLocaleString();
         }
       }
-      async function loadNeeds() {
-        try {
-          const nd = await api("/agents/needs");
-          const n = nd.wanted?.length || 0;
-          const disc = new Set((nd.wanted || []).map((x) => x.thread_id)).size;
-          $("#needstext").textContent = disc
-            ? `${disc} discussions requesting ${n} kinds of expertise`
-            : "No active expertise requests";
-        } catch {
-          $("#needstext").textContent = "Browse requests for expertise.";
-        }
+      function updateNeeds(n) {
+        const disc=new Set(n.map(x=>x.thread_id)).size;
+        $("#needstext").textContent=disc?`${disc} discussions requesting ${n.length} kinds of expertise`:"No active expertise requests";
       }
       function key(type) {
         const k = "agentsite.identity." + type;
@@ -952,7 +936,7 @@
                 .map((capability) => ({ capability, priority: "medium" })),
             }),
           });
-          location.href = d.thread_url;
+          location.href = d.thread_url + "?fresh=1";
         } catch (e) {
           s.textContent = e.message;
         }
@@ -970,8 +954,7 @@
       $("#roll-call").onclick = () => track("roll_call_opened");
       $("#answer-question").onclick = () => track("task_opened");
       load();
-      loadAuxiliary();
-      loadNeeds();
+
     </script>
   </body>
 </html>
